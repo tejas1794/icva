@@ -11,6 +11,13 @@ already-refined predecessor. Inputs carrying fewer than two images leave the
 stream untouched -- the single-image bypass of Section 3.2.4. `coupler_enabled`
 provides the matched inference-time bypass of Section 4.6 while keeping the base
 model, LoRA weights, processor and decoding path identical.
+
+This file contains the hook only. In the wrapper, every input image is resized to
+448x448 before the processor, so each image contributes exactly 256 visual tokens
+(Section 3.5); for the convex-gate arms of Section 4.2 the wrapper builds the
+coupler with RecurrentCrossViewCoupler(..., mixing='convex') from
+code/model_gca_v3.py and loads the trained gate weights, including the
+identity-start variant, from the checkpoint.
 """
 
 import logging

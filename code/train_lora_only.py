@@ -80,7 +80,7 @@ def load_model_and_processor(model_id, model_type, hf_token, use_gradient_checkp
     return model, processor
 
 
-def setup_lora(model, model_type, use_gradient_checkpointing=False):
+def setup_lora(model, model_type, use_gradient_checkpointing=False, lora_r=16, lora_alpha=32):
     """Configure LoRA adapters — identical to train_v3.py."""
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 
@@ -92,8 +92,8 @@ def setup_lora(model, model_type, use_gradient_checkpointing=False):
         target_modules = r".*language_model.*self_attn.*\.(q_proj|k_proj|v_proj|o_proj)$"
 
     lora_config = LoraConfig(
-        r=16,
-        lora_alpha=32,
+        r=lora_r,
+        lora_alpha=lora_alpha,
         target_modules=target_modules,
         lora_dropout=0.05,
         bias="none",
@@ -214,6 +214,10 @@ def save_checkpoint(path, model, optimizer, scheduler, step, val_history):
 
 
 def train(args):
+    if args.seed is not None:
+        random.seed(args.seed)
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
     model_type = get_model_type(args.model_id)
     log.info(f"Model type: {model_type}")
     log.info(f"=== LoRA-ONLY ABLATION (NO COUPLER) ===")
@@ -222,7 +226,8 @@ def train(args):
         args.model_id, model_type, args.hf_token,
         use_gradient_checkpointing=args.gradient_checkpointing,
     )
-    model = setup_lora(model, model_type, use_gradient_checkpointing=args.gradient_checkpointing)
+    model = setup_lora(model, model_type, use_gradient_checkpointing=args.gradient_checkpointing,
+                       lora_r=args.lora_r, lora_alpha=args.lora_alpha)
 
     # No coupler: this is the only architectural difference from train_v3.py
 
@@ -425,6 +430,8 @@ def train(args):
 
             consecutive_errors = 0
             step += 1
+            if args.stop_after is not None and step >= args.stop_after:
+                break
 
         except torch.cuda.OutOfMemoryError:
             log.warning(f"OOM at step {step}, clearing cache and skipping...")
@@ -464,4 +471,10 @@ if __name__ == "__main__":
     parser.add_argument("--save_dir", type=str, default="./local_checkpoints")
     parser.add_argument("--gradient_checkpointing", action="store_true")
     parser.add_argument("--run_name", type=str, default="")
+    # Revision options (defaults reproduce the original LoRA baseline)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--stop_after", type=int, default=None,
+                        help="stop at this step; the LR schedule still spans --steps")
+    parser.add_argument("--lora_r", type=int, default=16)
+    parser.add_argument("--lora_alpha", type=int, default=32)
     train(parser.parse_args())

@@ -1,0 +1,2 @@
+overall	Pos-Cam-Cam_accuracy	Pos-Obj-Obj_accuracy	Pos-Reg-Reg_accuracy	Pos-Cam-Obj_accuracy	Pos-Obj-Reg_accuracy	Pos-Cam-Reg_accuracy	Attr-Meas_accuracy	Attr-Appr_accuracy	Motion-Cam_accuracy	Motion-Obj_accuracy	MSR_accuracy
+27.0000	31.1828	29.7872	19.7531	33.7209	31.7647	33.7349	29.6875	22.7273	20.2703	25.0000	22.7273

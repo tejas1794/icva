@@ -1,0 +1,46 @@
+{
+ "20000": {
+  "mean_g": 0.7217007848443885,
+  "frac_g_gt_0.5": 0.8061637661650206,
+  "rel_change": 1.5114232177103022,
+  "per_cat": {
+   "Functional_Correspondence": 0.7396524612720196,
+   "Multi-view_Reasoning": 0.7008868856985766,
+   "Visual_Correspondence": 0.7222782461795696,
+   "Semantic_Correspondence": 0.724112348162013
+  }
+ },
+ "40000": {
+  "mean_g": 0.7677661835731945,
+  "frac_g_gt_0.5": 0.8564890944480065,
+  "rel_change": 1.5318268371376011,
+  "per_cat": {
+   "Functional_Correspondence": 0.7852771295950963,
+   "Multi-view_Reasoning": 0.7468332728945223,
+   "Visual_Correspondence": 0.7682304742724396,
+   "Semantic_Correspondence": 0.7708438536246046
+  }
+ },
+ "5000": {
+  "mean_g": 0.2631522326759397,
+  "frac_g_gt_0.5": 0.27169196359140035,
+  "rel_change": 1.2964238609521543,
+  "per_cat": {
+   "Functional_Correspondence": 0.28774804770946505,
+   "Multi-view_Reasoning": 0.234189696413906,
+   "Visual_Correspondence": 0.26106012485878066,
+   "Semantic_Correspondence": 0.2704501025539508
+  }
+ },
+ "10000": {
+  "mean_g": 0.5819534214946867,
+  "frac_g_gt_0.5": 0.6320252747336591,
+  "rel_change": 1.5245946374971693,
+  "per_cat": {
+   "Functional_Correspondence": 0.6046212760301737,
+   "Multi-view_Reasoning": 0.5547640121969065,
+   "Visual_Correspondence": 0.5815733938023101,
+   "Semantic_Correspondence": 0.587239285595983
+  }
+ }
+}

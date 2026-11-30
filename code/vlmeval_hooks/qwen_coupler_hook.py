@@ -44,7 +44,8 @@ def _register_icva_qwen_hook(model, coupler):
 class ICVAQwen2_5_VL(Qwen2VLChat):
     """Coupler-only evaluator: base model plus coupler, no LoRA."""
 
-    def __init__(self, model_path, coupler_path, icva_code_path="code", num_iterations=3, **kwargs):
+    def __init__(self, model_path, coupler_path, icva_code_path="code", num_iterations=3,
+                 relation=True, cross_view=True, **kwargs):
         import sys
         import torch
         super().__init__(model_path=model_path, **kwargs)
@@ -52,7 +53,8 @@ class ICVAQwen2_5_VL(Qwen2VLChat):
             sys.path.insert(0, icva_code_path)
         from model_gca_v3 import RecurrentCrossViewCoupler
         self.coupler = RecurrentCrossViewCoupler(
-            self.model.config.text_config.hidden_size, num_iterations=num_iterations
+            self.model.config.text_config.hidden_size, num_iterations=num_iterations,
+            relation=relation, cross_view=cross_view,  # ablations of Section 4.7
         ).to(device="cuda", dtype=torch.bfloat16)
         state = torch.load(coupler_path, map_location="cpu")
         self.coupler.load_state_dict(state["coupler_state"], strict=True)

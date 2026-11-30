@@ -105,12 +105,12 @@ def setup_lora(model, model_type, use_gradient_checkpointing=False):
     return model
 
 
-def setup_coupler(model, model_type, hidden_size):
+def setup_coupler(model, model_type, hidden_size, mixing='residual', relation=True, cross_view=True, gate_bias_init=None):
     """Set up the Recurrent Cross-View Coupler and register hooks."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from model_gca_v3 import RecurrentCrossViewCoupler
 
-    coupler = RecurrentCrossViewCoupler(hidden_size=hidden_size, num_iterations=3).to(
+    coupler = RecurrentCrossViewCoupler(hidden_size=hidden_size, num_iterations=3, mixing=mixing, relation=relation, cross_view=cross_view, gate_bias_init=gate_bias_init).to(
         dtype=torch.bfloat16, device="cuda"
     )
 
@@ -280,7 +280,7 @@ def prepare_validation_set(dataset_name, hf_token, num_samples=500, seed=42):
     return val_samples
 
 
-def run_validation(model, coupler, processor, val_samples, model_type, num_eval=50, seed=42):
+def run_validation(model, coupler, processor, val_samples, model_type, num_eval=50, seed=42, aux_weight=0.1):
     """Run validation on a subset of held-out samples. Returns (avg_loss, mcq_accuracy)."""
     model.eval()
     coupler.eval()
@@ -326,7 +326,7 @@ def run_validation(model, coupler, processor, val_samples, model_type, num_eval=
                     spatial_loss = compute_spatial_loss(p_a, p_b)
 
                 # Combine losses in validation as well
-                total_loss += (lm_loss + 0.1 * spatial_loss).item()
+                total_loss += (lm_loss + aux_weight * spatial_loss).item()
                 valid_count += 1
 
                 # MCQ accuracy check
@@ -358,7 +358,8 @@ def run_validation(model, coupler, processor, val_samples, model_type, num_eval=
 def save_checkpoint(save_path, model, coupler, optimizer, scheduler, step, val_history):
     """Save full checkpoint for resume."""
     os.makedirs(save_path, exist_ok=True)
-    model.save_pretrained(save_path)
+    if hasattr(model, 'peft_config'):
+        model.save_pretrained(save_path)
     torch.save({
         "coupler_state": coupler.state_dict(),
         "optimizer_state": optimizer.state_dict(),
@@ -419,6 +420,10 @@ def load_checkpoint(save_dir, model, coupler, optimizer, scheduler):
 
 
 def train(args):
+    if args.seed is not None:
+        random.seed(args.seed)
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
     model_type = get_model_type(args.model_id)
     hidden_size = {"qwen": 2048, "gemma": 2560}.get(model_type, 2048) # Gemma-4-E4B projector is 2560
 
@@ -438,16 +443,26 @@ def train(args):
 
     log.info(f"Loading {args.model_id}...")
     model, processor = load_model_and_processor(args.model_id, model_type, args.hf_token, args.gradient_checkpointing)
-    model = setup_lora(model, model_type, args.gradient_checkpointing)
-    coupler = setup_coupler(model, model_type, hidden_size)
+    if args.no_lora:
+        # Coupler-only control (Section 4.6): no LoRA; the backbone is fully frozen.
+        from peft import prepare_model_for_kbit_training
+        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=args.gradient_checkpointing)
+        for p_ in model.parameters():
+            p_.requires_grad_(False)
+        log.info('No LoRA: coupler-only training')
+    else:
+        model = setup_lora(model, model_type, args.gradient_checkpointing)
+    coupler = setup_coupler(model, model_type, hidden_size, mixing=args.mixing,
+                            relation=not args.no_relation, cross_view=not args.no_cross_view,
+                            gate_bias_init=args.gate_bias_init)
 
     # Optimizer
     lora_params = [p for n, p in model.named_parameters() if p.requires_grad]
     coupler_params = list(coupler.parameters())
-    optimizer = torch.optim.AdamW([
-        {"params": lora_params, "lr": args.lr},
-        {"params": coupler_params, "lr": args.lr * 5},
-    ], weight_decay=0.01)
+    groups = [{"params": coupler_params, "lr": args.lr * 5}]
+    if lora_params:
+        groups.insert(0, {"params": lora_params, "lr": args.lr})
+    optimizer = torch.optim.AdamW(groups, weight_decay=0.01)
 
     warmup_steps = int(args.steps * args.warmup_ratio)
     def lr_lambda(current_step):
@@ -545,7 +560,7 @@ def train(args):
                     spatial_loss = compute_spatial_loss(p_a, p_b)
 
                 # Total combined loss
-                loss = (lm_loss + 0.1 * spatial_loss) / args.accumulation_steps
+                loss = (lm_loss + args.aux_weight * spatial_loss) / args.accumulation_steps
 
             loss.backward()
             accum_lm_loss += lm_loss.item() / args.accumulation_steps
@@ -596,7 +611,7 @@ def train(args):
                 log.info(f"📊 Running validation at step {step+1}...")
                 val_loss, val_acc, val_n = run_validation(
                     model, coupler, processor, val_samples, model_type,
-                    num_eval=args.val_samples,
+                    num_eval=args.val_samples, aux_weight=args.aux_weight,
                 )
                 val_entry = {"step": step + 1, "val_loss": val_loss, "val_acc": val_acc}
                 val_history.append(val_entry)
@@ -617,6 +632,8 @@ def train(args):
 
             consecutive_errors = 0
             step += 1
+            if args.stop_after is not None and step >= args.stop_after:
+                break
 
         except torch.cuda.OutOfMemoryError:
             log.warning(f"OOM at step {step}, clearing cache and skipping...")
@@ -656,4 +673,14 @@ if __name__ == "__main__":
     parser.add_argument("--save_dir", type=str, default="./local_checkpoints")
     parser.add_argument("--gradient_checkpointing", action="store_true")
     parser.add_argument("--run_name", type=str, default="")
+    # Revision options (defaults reproduce the original I-CVA run)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--stop_after", type=int, default=None,
+                        help="stop at this step; the LR schedule still spans --steps")
+    parser.add_argument("--mixing", choices=["residual", "convex"], default="residual")
+    parser.add_argument("--gate_bias_init", type=float, default=None)
+    parser.add_argument("--no_lora", action="store_true")
+    parser.add_argument("--aux_weight", type=float, default=0.1)
+    parser.add_argument("--no_relation", action="store_true")
+    parser.add_argument("--no_cross_view", action="store_true")
     train(parser.parse_args())
